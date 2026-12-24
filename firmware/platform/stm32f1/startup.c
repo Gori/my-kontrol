@@ -3,12 +3,12 @@
 
    Recovery, so a bad build never needs a debugger:
    - holding the board's boot combo at power-up stops in the bootloader.
-     It is checked first, on the reset clock and with only the combo's
+     It is checked before clock setup and with only the combo's
      own pins set up, so a hang in clock or display initialisation
      cannot mask it, and again after early init for boards that need it
    - a fault or a watchdog reset reboots; a boot that never got through
-     start-up counts as a failure however it was reset - replugging
-     included - and three failures in a row without 10 s of stable
+     start-up counts as a failure while backup power is retained.
+     Three failures in a row without 10 s of stable
      running in between stop in the bootloader (USB DFU)
    - a clock failure at boot stops in the bootloader */
 #include "hw.h"
@@ -225,6 +225,7 @@ void hal_reboot(void)
 
 void hal_mark_stable(void)
 {
+    crash_count = 0;  /* fault_handler also uses the RAM copy */
     BKP_DR2 = 0;
 }
 
@@ -303,14 +304,12 @@ void reset_handler(void)
     uint32_t csr = REG(0x40021024);
     REG(0x40021024) |= 1 << 24;                    /* RCC_CSR.RMVF: clear reset flags */
     reset_flags = csr;
-    /* Count the previous boot as failed if it hung (watchdog reset) or
-       never got through start-up (stage 1..3), whatever reset it in the
-       end. A power-on reset must not clear the count: replugging is the
-       only thing a user with a dead keyboard can do, and clearing on
-       POR made the limit unreachable that way. Stage 0 means the backup
-       domain itself was empty (a true cold start), not a failed boot.
-       fault_handler counts its own crashes before rebooting, and its
-       stage (0xFF) is outside 1..3, so nothing is counted twice. */
+    /* Cover both automatic DFU entry and the first key scan. */
+    watchdog_start();
+
+    /* Count a watchdog reset or an interrupted start-up once. A power
+       cut can clear the backup domain, leaving stage and count at zero.
+       fault_handler records its own failures with stage 0xFF. */
     if ((csr & (1u << 29)) || (prev_stage >= 1 && prev_stage < 4))
         BKP_DR2 = ++crash_count;
     if (crash_count >= CRASH_LIMIT) {
@@ -318,15 +317,11 @@ void reset_handler(void)
         hal_enter_bootloader();
     }
 
-    /* The recovery combo comes before everything that can hang: it runs
-       on the reset clock (HSI), with only its own pins set up. Entering
-       the bootloader needs nothing more - it writes the flag page and
-       resets, and the bootloader does its own clock initialisation. */
+    /* Scan before clock and display setup, on the bootloader's clock. */
     board_combo_pins();
     if (board_boot_combo())
         hal_enter_bootloader();
 
-    watchdog_start();
     stage(2);
 
     if (!clock_init()) {
