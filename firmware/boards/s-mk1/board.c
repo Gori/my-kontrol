@@ -22,6 +22,11 @@ const board_info_t board_info = {
             CAP_STRIP_LEDS | CAP_ENCODER_TOUCH | CAP_EXPRESSION,
 };
 
+void board_combo_pins(void)
+{
+    /* panel_boot_combo() sets up the input chain it reads by itself */
+}
+
 void board_early_init(void)
 {
     display_init();

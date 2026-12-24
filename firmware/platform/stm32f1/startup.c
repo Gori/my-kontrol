@@ -2,9 +2,14 @@
    flash, the bootloader handshake and crash recovery.
 
    Recovery, so a bad build never needs a debugger:
-   - a fault or a watchdog reset reboots; three in a row without 10 s of
-     stable running in between stop in the bootloader (USB DFU)
-   - holding the board's boot combo at power-up stops in the bootloader
+   - holding the board's boot combo at power-up stops in the bootloader.
+     It is checked first, on the reset clock and with only the combo's
+     own pins set up, so a hang in clock or display initialisation
+     cannot mask it, and again after early init for boards that need it
+   - a fault or a watchdog reset reboots; a boot that never got through
+     start-up counts as a failure however it was reset - replugging
+     included - and three failures in a row without 10 s of stable
+     running in between stop in the bootloader (USB DFU)
    - a clock failure at boot stops in the bootloader */
 #include "hw.h"
 #include "hal.h"
@@ -79,9 +84,14 @@ void hal_watchdog_feed(void)
 
 void hal_delay_ms(uint32_t ms)
 {
-    /* ~8000 iterations per ms at 72 MHz; only for coarse waits */
+    /* ~8000 iterations per ms at 72 MHz; only for coarse waits.
+       Deliberately does not feed the watchdog: code that waits forever
+       through hal_delay_ms must still trip it, or a hang in a delay loop
+       would look exactly like a healthy main loop. The watchdog is fed
+       by the main loop (and by fault/startup paths that reset anyway);
+       every delay caller waits far less than the ~2 s watchdog period. */
     for (volatile uint32_t i = ms * 8000; i; i--)
-        IWDG_KR = 0xAAAA;
+        ;
 }
 
 /* ~2 s hardware watchdog (LSI ~40 kHz / 64 / 1250), fed by the main loop. */
@@ -293,14 +303,29 @@ void reset_handler(void)
     uint32_t csr = REG(0x40021024);
     REG(0x40021024) |= 1 << 24;                    /* RCC_CSR.RMVF: clear reset flags */
     reset_flags = csr;
-    if (csr & (1u << 29))                          /* the previous run hung */
+    /* Count the previous boot as failed if it hung (watchdog reset) or
+       never got through start-up (stage 1..3), whatever reset it in the
+       end. A power-on reset must not clear the count: replugging is the
+       only thing a user with a dead keyboard can do, and clearing on
+       POR made the limit unreachable that way. Stage 0 means the backup
+       domain itself was empty (a true cold start), not a failed boot.
+       fault_handler counts its own crashes before rebooting, and its
+       stage (0xFF) is outside 1..3, so nothing is counted twice. */
+    if ((csr & (1u << 29)) || (prev_stage >= 1 && prev_stage < 4))
         BKP_DR2 = ++crash_count;
-    if (csr & (1u << 27))                          /* power-on reset: fresh start */
-        BKP_DR2 = crash_count = 0;
     if (crash_count >= CRASH_LIMIT) {
         BKP_DR2 = 0;
         hal_enter_bootloader();
     }
+
+    /* The recovery combo comes before everything that can hang: it runs
+       on the reset clock (HSI), with only its own pins set up. Entering
+       the bootloader needs nothing more - it writes the flag page and
+       resets, and the bootloader does its own clock initialisation. */
+    board_combo_pins();
+    if (board_boot_combo())
+        hal_enter_bootloader();
+
     watchdog_start();
     stage(2);
 

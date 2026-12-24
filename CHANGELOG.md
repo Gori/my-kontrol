@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **5-pin MIDI** on keyboards that have the jacks: play standalone into MIDI Out, with System > MIDI Out and MIDI Thru, and a My Kontrol MIDI port that connects the computer to the jacks.
+- **Recovery that works when start-up hangs** (STM32F1): the boot combo is now checked first, on the reset clock and with only its own pins set up, before clock and display initialisation; a boot that never got through start-up counts towards the three-failure bootloader stop however it was reset, so replugging counts too; and `hal_delay_ms` no longer feeds the watchdog, so a hang inside a delay loop trips it like any other hang.
 
 ## 0.9.0-beta.2
 

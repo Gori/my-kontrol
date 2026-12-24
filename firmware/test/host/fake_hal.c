@@ -74,6 +74,7 @@ int hal_flash_write(uintptr_t addr, const void *src, uint32_t len)
 void hal_enter_bootloader(void) { printf("[enter bootloader]\n"); for (;;) ; }
 void hal_reboot(void) { for (;;) ; }
 
+void board_combo_pins(void) {}
 void board_early_init(void) {}
 int board_boot_combo(void) { return 0; }
 void board_init(void) {}
