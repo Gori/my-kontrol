@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **5-pin MIDI** on keyboards that have the jacks: play standalone into MIDI Out, with System > MIDI Out and MIDI Thru, and a My Kontrol MIDI port that connects the computer to the jacks.
+- **M32 firmware updates** through the web installer and `tools/mkflash.py` now check image size, stack alignment and the reset handler location before transfer. Both tools detect incomplete transfers, finalisation errors and timeouts. They report success only after the M32 reconnects in application mode and distinguish a keyboard still in DFU from an unconfirmed restart.
+- **Automated tests** now cover corrupt images, short USB transfers, finalisation errors and missing or unexpected restarts, with the web installer and `tools/mkflash.py` held to identical behaviour.
 
 ## 0.9.0-beta.2
 
