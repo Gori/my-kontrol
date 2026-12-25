@@ -4,6 +4,8 @@
 
 - **5-pin MIDI** on keyboards that have the jacks: play standalone into MIDI Out, with System > MIDI Out and MIDI Thru, and a My Kontrol MIDI port that connects the computer to the jacks.
 - **STM32F1 boot recovery** starts the watchdog before checking the recovery buttons and initialising clocks and the display. The M32 retries the initial button scan up to four times. Three consecutive failures trigger DFU while backup power is retained. A full power loss can clear the count. Delay loops no longer feed the watchdog.
+- **M32 update mode** now clears the crash counter on every path into DFU, including HardFault recovery. The firmware checks flash erase and write results, reads back the boot flag and limits retries. Normal startup requires no additional flash writes.
+- **Automated recovery tests** now cover boot flag failures.
 
 ## 0.9.0-beta.2
 
