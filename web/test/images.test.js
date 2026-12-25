@@ -9,12 +9,13 @@ function img(size, sp, reset) {
   const dv = new DataView(b.buffer);
   dv.setUint32(0, sp, true);
   dv.setUint32(4, reset, true);
+  if (size >= 8) b.fill(0x42, 8);
   return b;
 }
 
 test('validateImage: limits from the M32 flash map', () => {
   assert.ok(validateImage(img(1024, 0x20005000, 0x08003101)).ok);
-  assert.ok(validateImage(img(0x18800, 0x20000000, 0x0801b7ff)).ok);
+  assert.ok(validateImage(img(0x18800, 0x20002400, 0x0801b7ff)).ok);
   const cases = [
     [img(0x18801, 0x20005000, 0x08003101), /Too large/],
     [img(64, 0x20005004, 0x08003101), /stack pointer/],
