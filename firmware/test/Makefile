@@ -8,8 +8,9 @@ CFLAGS = -g -std=gnu11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=
 BIN = build
 CORE = ../core
 
-all: $(BIN)/test_smartplay $(BIN)/test_core $(BIN)/test_core_rd $(BIN)/test_host $(BIN)/test_midi_din $(BIN)/test_midi_din0 $(BIN)/test_usb \
+all: $(BIN)/test_recovery $(BIN)/test_smartplay $(BIN)/test_core $(BIN)/test_core_rd $(BIN)/test_host $(BIN)/test_midi_din $(BIN)/test_midi_din0 $(BIN)/test_usb \
      $(BIN)/test_seg $(BIN)/test_panel $(BIN)/test_flash $(BIN)/test_upgrade $(BIN)/test_usbdev
+	$(BIN)/test_recovery
 	$(BIN)/test_smartplay
 	$(BIN)/test_core
 	$(BIN)/test_core_rd
@@ -25,6 +26,9 @@ all: $(BIN)/test_smartplay $(BIN)/test_core $(BIN)/test_core_rd $(BIN)/test_host
 
 $(BIN):
 	mkdir -p $@
+
+$(BIN)/test_recovery: test_recovery.c ../platform/stm32f1/recovery.h | $(BIN)
+	$(CC) $(CFLAGS) $< -o $@
 
 $(BIN)/test_smartplay: test_smartplay.c $(CORE)/smartplay.c | $(BIN)
 	$(CC) $(CFLAGS) $^ -o $@

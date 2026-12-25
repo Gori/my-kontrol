@@ -189,13 +189,7 @@ static int flag_page_is(const uint8_t *v)
     return 1;
 }
 
-static void flag_page_write(const uint8_t *v)
-{
-    if (flag_page_is(v))
-        return;
-    erase_page(BOOT_FLAG_ADDR);
-    program(BOOT_FLAG_ADDR, v, 8);
-}
+#include "recovery.h"
 
 int boot_flag_armed(void)
 {
@@ -206,8 +200,7 @@ int boot_flag_armed(void)
 void hal_enter_bootloader(void)
 {
     __asm volatile("cpsid i");
-    stage(0xB0);
-    flag_page_write(MAGIC);
+    prepare_dfu();
     GPIOA_BRR = 1 << 8;
     hal_delay_ms(50);
     SCB_AIRCR = 0x05FA0004;
@@ -312,10 +305,8 @@ void reset_handler(void)
        fault_handler records its own failures with stage 0xFF. */
     if ((csr & (1u << 29)) || (prev_stage >= 1 && prev_stage < 4))
         BKP_DR2 = ++crash_count;
-    if (crash_count >= CRASH_LIMIT) {
-        BKP_DR2 = 0;
+    if (crash_count >= CRASH_LIMIT || prev_stage == DFU_RETRY)
         hal_enter_bootloader();
-    }
 
     /* Scan before clock and display setup, on the bootloader's clock. */
     board_combo_pins();
