@@ -28,7 +28,8 @@ See `core/hal.h`. In short:
 
 | Function | Job |
 |---|---|
-| `board_early_init`, `board_boot_combo` | display up; report whether the recovery buttons are held at power-up |
+| `board_combo_pins`, `board_boot_combo` | set up only the pins the recovery combo reads (it is checked before clocks and display init); report whether the recovery buttons are held at power-up |
+| `board_early_init` | display up; runs after the boot combo has been checked |
 | `board_init` | everything else |
 | `board_tick` | every 100 µs from the platform tick: scan the keybed and matrix, queue events |
 | `board_poll` | hand the main loop one `mk_event_t` at a time |

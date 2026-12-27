@@ -2,9 +2,14 @@
    flash, the bootloader handshake and crash recovery.
 
    Recovery, so a bad build never needs a debugger:
-   - a fault or a watchdog reset reboots; three in a row without 10 s of
-     stable running in between stop in the bootloader (USB DFU)
-   - holding the board's boot combo at power-up stops in the bootloader
+   - holding the board's boot combo at power-up stops in the bootloader.
+     It is checked before clock setup and with only the combo's
+     own pins set up, so a hang in clock or display initialisation
+     cannot mask it, and again after early init for boards that need it
+   - a fault or a watchdog reset reboots; a boot that never got through
+     start-up counts as a failure while backup power is retained.
+     Three failures in a row without 10 s of stable
+     running in between stop in the bootloader (USB DFU)
    - a clock failure at boot stops in the bootloader */
 #include "hw.h"
 #include "hal.h"
@@ -79,9 +84,14 @@ void hal_watchdog_feed(void)
 
 void hal_delay_ms(uint32_t ms)
 {
-    /* ~8000 iterations per ms at 72 MHz; only for coarse waits */
+    /* ~8000 iterations per ms at 72 MHz; only for coarse waits.
+       Deliberately does not feed the watchdog: code that waits forever
+       through hal_delay_ms must still trip it, or a hang in a delay loop
+       would look exactly like a healthy main loop. The watchdog is fed
+       by the main loop (and by fault/startup paths that reset anyway);
+       every delay caller waits far less than the ~2 s watchdog period. */
     for (volatile uint32_t i = ms * 8000; i; i--)
-        IWDG_KR = 0xAAAA;
+        ;
 }
 
 /* ~2 s hardware watchdog (LSI ~40 kHz / 64 / 1250), fed by the main loop. */
@@ -179,13 +189,7 @@ static int flag_page_is(const uint8_t *v)
     return 1;
 }
 
-static void flag_page_write(const uint8_t *v)
-{
-    if (flag_page_is(v))
-        return;
-    erase_page(BOOT_FLAG_ADDR);
-    program(BOOT_FLAG_ADDR, v, 8);
-}
+#include "recovery.h"
 
 int boot_flag_armed(void)
 {
@@ -196,8 +200,7 @@ int boot_flag_armed(void)
 void hal_enter_bootloader(void)
 {
     __asm volatile("cpsid i");
-    stage(0xB0);
-    flag_page_write(MAGIC);
+    prepare_dfu();
     GPIOA_BRR = 1 << 8;
     hal_delay_ms(50);
     SCB_AIRCR = 0x05FA0004;
@@ -215,6 +218,7 @@ void hal_reboot(void)
 
 void hal_mark_stable(void)
 {
+    crash_count = 0;  /* fault_handler also uses the RAM copy */
     BKP_DR2 = 0;
 }
 
@@ -293,15 +297,22 @@ void reset_handler(void)
     uint32_t csr = REG(0x40021024);
     REG(0x40021024) |= 1 << 24;                    /* RCC_CSR.RMVF: clear reset flags */
     reset_flags = csr;
-    if (csr & (1u << 29))                          /* the previous run hung */
-        BKP_DR2 = ++crash_count;
-    if (csr & (1u << 27))                          /* power-on reset: fresh start */
-        BKP_DR2 = crash_count = 0;
-    if (crash_count >= CRASH_LIMIT) {
-        BKP_DR2 = 0;
-        hal_enter_bootloader();
-    }
+    /* Cover both automatic DFU entry and the first key scan. */
     watchdog_start();
+
+    /* Count a watchdog reset or an interrupted start-up once. A power
+       cut can clear the backup domain, leaving stage and count at zero.
+       fault_handler records its own failures with stage 0xFF. */
+    if ((csr & (1u << 29)) || (prev_stage >= 1 && prev_stage < 4))
+        BKP_DR2 = ++crash_count;
+    if (crash_count >= CRASH_LIMIT || prev_stage == DFU_RETRY)
+        hal_enter_bootloader();
+
+    /* Scan before clock and display setup, on the bootloader's clock. */
+    board_combo_pins();
+    if (board_boot_combo())
+        hal_enter_bootloader();
+
     stage(2);
 
     if (!clock_init()) {

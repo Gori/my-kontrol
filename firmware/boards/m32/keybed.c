@@ -236,7 +236,21 @@ void keybed_pins(void)
 
 int keybed_boot_combo(void)
 {
-    /* Shift (row 8 bit 0) and Browser (row 9 bit 0) held at power-up */
+    /* Allow the inputs to settle before the first scan and each retry.
+       These coarse waits also work before clock setup and SysTick. */
+    int detected = 0;
+    for (int i = 0; i < 5; i++) {
+        for (volatile int d = 0; d < 200; d++)
+            ;
+        uint8_t a = read_row(8), b = read_row(9);  /* Shift, Browser */
+        if ((a & 1) && (b & 1)) {
+            detected = 1;
+            break;
+        }
+    }
+    if (!detected)
+        return 0;
+
     int hits = 0;
     for (int i = 0; i < 20; i++) {
         uint8_t a = read_row(8), b = read_row(9);

@@ -71,6 +71,7 @@ void hal_reboot(void)
     sim_quit(0);
 }
 
+void board_combo_pins(void) {}
 void board_early_init(void) {}
 int board_boot_combo(void) { return 0; }
 void board_init(void) {}

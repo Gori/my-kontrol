@@ -25,9 +25,13 @@ static uint8_t hw_status;
 static uint8_t fails[3];
 static uint32_t retry_ms[3];
 
-void board_early_init(void)
+void board_combo_pins(void)
 {
     keybed_pins();
+}
+
+void board_early_init(void)
+{
     display_init();
 }
 

@@ -62,8 +62,9 @@ typedef struct {
 
 extern const board_info_t board_info;
 
-void board_early_init(void);       /* display and the pins board_boot_combo needs */
-int board_boot_combo(void);        /* 1 if the "stay in bootloader" buttons are held at power-up */
+void board_combo_pins(void);       /* only the pins board_boot_combo reads; must work on the reset clock, before any other init */
+void board_early_init(void);       /* display; runs after the boot combo has been checked */
+int board_boot_combo(void);        /* 1 if the "stay in bootloader" buttons are held at power-up; runs on board_combo_pins alone */
 void board_init(void);             /* everything else; called once after the clock is up */
 int board_poll(mk_event_t *ev);    /* main loop: 1 and *ev when something happened */
 void board_tick(void);             /* every 100 us, from the platform tick interrupt */
@@ -99,7 +100,7 @@ void board_strip_leds(uint8_t strip, uint8_t style, uint16_t value);  /* CAP_STR
 /* ---------- platform ---------- */
 
 uint32_t hal_ms(void);             /* milliseconds since boot */
-void hal_delay_ms(uint32_t ms);    /* busy wait, feeds the watchdog */
+void hal_delay_ms(uint32_t ms);    /* busy wait; a platform whose delay feeds its watchdog must say so in its own source */
 void hal_watchdog_feed(void);
 int hal_flash_erase(uintptr_t addr);                              /* one page; 0 = ok */
 int hal_flash_write(uintptr_t addr, const void *src, uint32_t len);  /* 0 = ok */
