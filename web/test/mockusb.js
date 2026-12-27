@@ -25,6 +25,7 @@ export class Sim {
     this.manifest = (o.manifest || [[8, 0]]).map((x) => [...x]);
     this.error_at_block = o.error_at_block ?? -1;
     this.detach_raises = !!o.detach_raises;
+    this.shortWrite = o.shortWrite;
     this.pending = 0;
     this.block = -1;
     this.gone = false;
@@ -68,7 +69,7 @@ export class Sim {
       } else {
         this.state = 6;
       }
-      return data.length;
+      return this.shortWrite && data.length ? data.length - 1 : data.length;
     }
     if (bm === 0xa1 && req === 3) {
       if (this.state === 3) {
@@ -81,7 +82,7 @@ export class Sim {
       if (this.state === 'M') {
         const item = this.manifest.length > 1 ? this.manifest.shift() : this.manifest[0];
         if (item[0] === 'leave') { this.gone = true; throw new UsbError('No such device'); }
-        return st(0, item[1], item[0]);
+        return st(item[2] ?? 0, item[1], item[0]);
       }
       if (this.state === 10) return st(0x0e, 0, 10);
       return st(0, 0, this.state);

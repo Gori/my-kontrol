@@ -7,6 +7,8 @@
 //          -> zero-length DNLOAD -> GETSTATUS manifest poll [-> DETACH]
 // Plain DFU 1.1: no DfuSe address command. NI's bootloader places block 0 at 0x08003000.
 
+import { validateImage, BOARDS } from './images.js';
+
 export const REQ = { DETACH: 0, DNLOAD: 1, UPLOAD: 2, GETSTATUS: 3, CLRSTATUS: 4, GETSTATE: 5, ABORT: 6 };
 export const FLASH_TYPE_REQUEST = 0xb3;
 
@@ -97,6 +99,8 @@ export async function ctrlOut(device, bm, req, value, index, data, timeout = DEF
   }
   if (r.status === 'stall') throw new DfuError('stall', `Keyboard rejected the request (${stage})`);
   if (r.status !== 'ok') throw new DfuError('protocol', `Transfer ${r.status} (${stage})`);
+  if (data?.length && r.bytesWritten !== data.length)
+    throw new DfuError('protocol', 'Incomplete USB transfer (' + stage + ')');
   return r;
 }
 
@@ -106,7 +110,7 @@ export function parseDfuInfo(raw) {
   let i = 0, cur = null, info = null;
   while (i + 1 < raw.length) {
     const l = raw[i], t = raw[i + 1];
-    if (l === 0) break;
+    if (l < 2 || i + l > raw.length || (t === 4 && l < 9)) return null;
     if (t === 4) cur = raw.slice(i + 2, i + 8); // ifnum, alt, neps, class, subclass, proto
     if (t === 0x21 && l >= 7 && cur && cur[3] === 0xfe && cur[4] === 1) {
       info = {
@@ -202,14 +206,24 @@ export async function waitForDevice(usb, match, { sleep = realSleep, tries = 20,
 // Download `image` (Uint8Array) to a device in DFU mode.
 // onProgress({ block, blocks, bytes, total, phase }) after each block.
 export async function flash(device, image, { onProgress = () => {}, log = () => {}, sleep = realSleep } = {}) {
+  const ids = BOARDS.m32.usb;
+  if (device.vendorId !== ids.vid || device.productId !== ids.dfuPid)
+    throw new DfuError('not-dfu', 'Select the M32 in update mode.');
+  const check = validateImage(image);
+  if (!check.ok) throw new DfuError('image', check.errors.join(' '));
   const info = await openDfu(device);
   if (info.proto !== 2) throw new DfuError('not-dfu', 'Device is not in DFU (update) mode');
   const iface = info.iface;
   // The bootloader stalls 0xB3, so it is never sent here.
-  let { state } = await getStatus(device, iface);
-  if (state === 10) await ctrlOut(device, 0x21, REQ.CLRSTATUS, 0, iface, null, DEFAULT_TIMEOUT, 'clear status');
-
-  const xfer = info.xfer || 1024;
+  let { state, status } = await getStatus(device, iface);
+  if (state === 10) {
+    await ctrlOut(device, 0x21, REQ.CLRSTATUS, 0, iface, null, DEFAULT_TIMEOUT, 'clear status');
+    ({ state, status } = await getStatus(device, iface));
+  }
+  if (status || state !== 2)
+    throw new DfuError('protocol', 'M32 DFU is not idle. Reconnect before retrying.');
+  const xfer = info.xfer;
+  if (!xfer) throw new DfuError('protocol', 'Invalid DFU transfer size.');
   const blocks = [];
   for (let i = 0; i < image.length; i += xfer) blocks.push(image.subarray(i, i + xfer));
   log(`writing ${image.length} bytes in ${blocks.length} blocks of ${xfer}`);
@@ -219,16 +233,17 @@ export async function flash(device, image, { onProgress = () => {}, log = () => 
   for (let n = 0; n <= blocks.length; n++) {
     const blk = n < blocks.length ? blocks[n] : null;
     await ctrlOut(device, 0x21, REQ.DNLOAD, n, iface, blk, 5000, blk ? `write block ${n}` : 'finish download');
-    // mkflash.py polls without limit; cap it so a wedged bootloader becomes an error, not a hang.
+    // Bound busy polling even when the device never completes a write.
     for (let polls = 0; ; polls++) {
       if (polls >= 1000) throw new DfuError('timeout', `Block ${n}: bootloader stayed busy`, { block: n });
       const s = await getStatus(device, iface);
       state = s.state;
-      if (s.status !== 0) {
+      if (s.status !== 0 || state === 10) {
         throw new DfuError('status', `Block ${n}: status ${s.status}, state ${STATES[s.state] || s.state}`,
           { dfuStatus: s.status, dfuState: s.state, block: n });
       }
-      if (state === 5 || state === 2 || (!blk && (state === 6 || state === 7 || state === 8))) break;
+      if (state === 5 || state === 2 || (!blk && (state === 0 || state === 6 || state === 7 || state === 8))) break;
+      if (s.poll > 10000) throw new DfuError('timeout', 'Excessive DFU poll interval');
       await sleep(Math.max(s.poll, 1));
     }
     if (blk) {
@@ -239,17 +254,24 @@ export async function flash(device, image, { onProgress = () => {}, log = () => 
 
   log(`manifest phase; state ${STATES[state]}`);
   onProgress({ block: blocks.length, blocks: blocks.length, bytes: written, total: image.length, phase: 'manifest' });
-  for (let k = 0; k < 20; k++) {
+  for (let k = 0; ![0, 2, 8].includes(state); k++) {
+    if (k >= 20) throw new DfuError('timeout', 'Firmware finalization timed out.');
+    let s;
     try {
-      const s = await getStatus(device, iface);
-      state = s.state;
-      log(`status ${s.status} ${STATES[state]}`);
-      if (state === 2 || state === 8 || state === 0) break;
-      await sleep(Math.max(s.poll, 50));
+      s = await getStatus(device, iface);
     } catch (e) {
-      log(`device left bus (expected after manifest): ${e.message}`);
+      if (e.code !== 'disconnected') throw e;
+      log('Device disconnected during finalization. Checking for restart.');
+      state = null;
       break;
     }
+    state = s.state;
+    if (s.status || state === 10)
+      throw new DfuError('status', 'Finalization failed: status ' + s.status + ', state ' + state);
+    if ([0, 2, 8].includes(state)) break;
+    if (![6, 7].includes(state)) throw new DfuError('protocol', 'Unexpected finalization state ' + state);
+    if (s.poll > 10000) throw new DfuError('timeout', 'Excessive DFU poll interval');
+    await sleep(Math.max(s.poll, 50));
   }
   if (state === 2) {
     log('sending DFU_DETACH to return to app');
@@ -261,4 +283,19 @@ export async function flash(device, image, { onProgress = () => {}, log = () => 
   }
   await closeQuietly(device, iface);
   return { state, blocks: blocks.length, xfer };
+}
+
+// Require a newly enumerated app. An already connected keyboard is not evidence of success.
+export async function confirmRestart(usb, previous, { sleep = realSleep, tries = 20 } = {}) {
+  const { vid, appPid, dfuPid } = BOARDS.m32.usb;
+  let devices = [];
+  for (let i = 0; i < tries; i++) {
+    await sleep(500);
+    devices = (await usb.getDevices()).filter(d => d.vendorId === vid && [appPid, dfuPid].includes(d.productId));
+    if (devices.length === 1 && devices[0].productId === appPid && !previous.includes(devices[0]))
+      return devices[0];
+  }
+  if (devices.length === 1 && devices[0].productId === dfuPid)
+    throw new DfuError('still-dfu', 'The M32 is still in update mode.');
+  throw new DfuError('unconfirmed', 'Could not confirm the M32 restarted. Check the keyboard and browser USB permissions.');
 }

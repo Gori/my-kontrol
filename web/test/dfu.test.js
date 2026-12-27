@@ -232,3 +232,80 @@ test('waitForDevice gives up after 20 x 500 ms when the bootloader is not visibl
   assert.equal(d, null);
   assert.deepEqual(sleeps, Array(20).fill(500));
 });
+
+test('reject damaged images before any USB request in both flashers', async () => {
+  const cases = [
+    [8, 0x20002400, 0x08003101],
+    [512, 0x20002404, 0x08003101],
+    [512, 0x20000000, 0x08003101],
+    [512, 0x20002400, 0x08003011],
+    [512, 0x20002400, 0x08003100],
+    [257, 0x20002400, 0x08003101],
+    [512, 0x20002400, 0x08003201],
+    [512, 0x20002400, 0x08003101, 255],
+    [512, 0x20002400, 0x08003101, 0],
+    [0x18801, 0x20002400, 0x08003101],
+  ];
+  for (const [size, sp, reset, fill] of cases) {
+    const image = syntheticImage(size);
+    const view = new DataView(image.buffer);
+    view.setUint32(0, sp, true);
+    view.setUint32(4, reset, true);
+    if (fill !== undefined) image.fill(fill, 8);
+    const result = await runJsFlash({}, image);
+    assert.equal(result.error.code, 'image');
+    assert.deepEqual(result.trace, []);
+    if (canCompare) assert.deepEqual(runPython({ cmd: 'flash' }, image).map(row => row[0]), ['exit']);
+  }
+});
+
+for (const [manifest, code] of [
+  [[[10, 0, 3]], 'status'], [[[10, 0]], 'status'], [[[8, 0, 3]], 'status'],
+  [[[7, 0]], 'timeout'], [[[5, 0]], 'protocol'],
+]) {
+  test('reject finalization ' + JSON.stringify(manifest), async () => {
+    const image = syntheticImage(1024);
+    const js = await runJsFlash({ manifest }, image);
+    assert.equal(js.error.code, code);
+    if (canCompare) {
+      const py = runPython({ cmd: 'flash', manifest }, image);
+      assert.equal(py.at(-1)[0], 'exit');
+      assert.match(py.at(-1)[1], /finalization/i);
+    }
+  });
+}
+
+test('restart requires a new app device, not stale, absent or DFU devices', async () => {
+  const app = { vendorId: 0x17cc, productId: 0x1860 };
+  const loader = { vendorId: 0x17cc, productId: 0x1862 };
+  const confirm = (devices, before = []) => dfu.confirmRestart(
+    { getDevices: async () => devices }, before, { tries: 2, sleep: async () => {} });
+  assert.equal(await confirm([app]), app);
+  await assert.rejects(confirm([app], [app]), { code: 'unconfirmed' });
+  await assert.rejects(confirm([app, loader]), { code: 'unconfirmed' });
+  await assert.rejects(confirm([]), { code: 'unconfirmed' });
+  await assert.rejects(confirm([loader]), { code: 'still-dfu' });
+});
+
+test('CLI reports DFU and missing restart separately', { skip: !canCompare }, () => {
+  for (const restart of ['dfu', 'absent']) {
+    const py = runPython({ cmd: 'flash', restart }, syntheticImage(1024));
+    assert.equal(py.at(-1)[0], 'exit');
+    assert.match(py.at(-1)[1], restart === 'dfu' ? /still in DFU/ : /not confirmed/);
+  }
+});
+
+test('both flashers stop on short writes and refuse a non-idle bootloader', async () => {
+  const image = syntheticImage(2048);
+  for (const scenario of [{ shortWrite: true }, { initial_state: 5 }]) {
+    const js = await runJsFlash(scenario, image);
+    assert.equal(js.error.code, 'protocol');
+    const writes = trace => trace.filter(row => row[0] === 'ctrl' && row[2] === 1).length;
+    assert.equal(writes(js.trace), scenario.shortWrite ? 1 : 0);
+    if (canCompare) {
+      const py = runPython({ cmd: 'flash', ...scenario }, image);
+      assert.equal(py.at(-1)[0], 'exit');
+      assert.equal(writes(py), writes(js.trace));
+    }
+  }
+});

@@ -375,6 +375,7 @@ async function install(image) {
     phase('Writing firmware…', OLED_DFU);
     ui.announce('Writing firmware');
     ui.setProgress(0, ' ');
+    const previous = (await usb.getDevices()).filter(isApp);
     await dfu.flash(dev, image.bytes, {
       log: ui.log,
       onProgress: (p) => {
@@ -390,11 +391,12 @@ async function install(image) {
     S.dfuMode = false;
     phase('Restarting the keyboard…', '');
     ui.setProgress(1, 'Waiting for the keyboard to start…');
-    const back = await dfu.waitForDevice(usb, isApp, { tries: 20 });
+    const back = await dfu.confirmRestart(usb, previous);
     S.device = back;
-    if (back) await dfu.closeQuietly(back);
-    done(image, !!back);
+    await dfu.closeQuietly(back);
+    done(image);
   } catch (e) {
+    if (e.code === 'unconfirmed') S.pending = null; // Retry reconnects without writing again.
     fail(e, 'flash');
   } finally {
     S.busy = false;
@@ -451,13 +453,10 @@ function waitForBootloader() {
 
 // ---------- step 4 / errors ----------
 
-function done(image, back) {
+function done(image) {
   const title = { mykontrol: 'My Kontrol is installed', stock: 'NI firmware restored', file: 'Firmware installed' }[image.kind];
   ui.setText('done-title', title);
-  ui.setText('done-text', back
-    ? 'The keyboard has restarted and is ready to play.'
-    : 'The keyboard restarts on its own. If its screen still says “Firmware update in progress” after 10 seconds, ' +
-      'unplug it and plug it back in.');
+  ui.setText('done-text', 'The M32 reconnected in application mode.');
   ui.setText('done-sub', image.kind === 'stock'
     ? 'Komplete Kontrol and NI’s software work with it as before.'
     : image.kind === 'mykontrol'
@@ -480,6 +479,12 @@ function explain(e, stage) {
       'If your browser is managed by work or school, USB access may be switched off.'] };
   }
   switch (code) {
+    case 'unconfirmed': return {
+      title: 'Restart not confirmed', text: e.message,
+      tips: ['Check whether the keyboard works before trying another update.'] };
+    case 'still-dfu': return {
+      title: 'The keyboard is still in update mode', text: e.message,
+      tips: ['Reconnect the M32 and retry with a verified firmware image.'] };
     case 'busy': return {
       title: 'Another program is using the keyboard',
       text: 'The browser could not open the M32 because something else has it.',
@@ -499,23 +504,23 @@ function explain(e, stage) {
         platform().includes('linux') ? 'On Linux your user needs access to the device (a udev rule; see the help page on GitHub).' : replug] };
     case 'stall': return {
       title: 'The keyboard refused a command',
-      text: flashing && S.wrote ? 'The bootloader is untouched; the keyboard stays in update mode until a good image is written.' : e.message,
+      text: flashing && S.wrote ? 'Transfer rejected. Check whether the M32 is in update mode.' : e.message,
       tips: [replug, 'If it happens again, copy the technical details below and open an issue on GitHub.'] };
     case 'timeout': return {
       title: 'The keyboard stopped answering',
       text: flashing && S.wrote
-        ? 'The bootloader is untouched; plug the keyboard back in and click Retry. It stays in update mode until a good image is written.'
+        ? 'Update not confirmed. Reconnect the M32 and check for update mode.'
         : e.message,
       tips: [replug, 'Try another USB port or cable, without a hub.'] };
     case 'disconnected': return {
       title: 'The keyboard was disconnected',
       text: flashing && (S.wrote || S.dfuMode)
-        ? 'The bootloader is untouched; plug the keyboard back in and click Retry. It stays in update mode until a good image is written.'
+        ? 'Update not confirmed. Reconnect the M32 and check for update mode.'
         : 'Plug it back in and click Retry.',
       tips: ['Use a cable that carries data and plug straight into the computer.'] };
     case 'status': return {
       title: 'The keyboard reported a write error',
-      text: `${e.message}. The bootloader is untouched, so you can try again.`,
+      text: `${e.message}. Check whether the M32 is in update mode.`,
       tips: [replug, 'If it keeps failing, restore NI firmware to check the keyboard.'] };
     case 'not-dfu': return {
       title: 'The keyboard did not enter update mode',

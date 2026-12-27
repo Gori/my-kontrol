@@ -56,7 +56,9 @@ test('stock table entries are self-consistent and pass image validation rules', 
     assert.match(e.signature, /^[0-9a-f]{16}$/);
     assert.ok(e.length > 0 && e.length <= 0x18800);
     const sig = Uint8Array.from(e.signature.match(/../g), (h) => parseInt(h, 16));
-    const v = validateImage(new Uint8Array([...sig, ...new Uint8Array(8)]));
+    const sample = new Uint8Array(e.length).fill(0x42);
+    sample.set(sig);
+    const v = validateImage(sample);
     assert.ok(v.ok, `${e.label}: ${v.errors}`);
   }
 });

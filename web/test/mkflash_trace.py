@@ -65,7 +65,7 @@ class Sim:
                 s.pending = s.busy_polls if s.busy_every and value % s.busy_every == 0 else 0
             else:
                 s.state = 6
-            return len(data)
+            return len(data) - 1 if data and SCEN.get("shortWrite") else len(data)
         if bm == 0xA1 and req == 3:
             if s.state == 3:
                 if s.error_at_block == s.block:
@@ -84,7 +84,7 @@ class Sim:
                 if item[0] == 'leave':
                     s.gone = True
                     raise USBError('No such device')
-                return st(0, item[1], item[0])
+                return st(item[2] if len(item) > 2 else 0, item[1], item[0])
             if s.state == 10:
                 return st(0x0E, 0, 10)
             return st(0, 0, s.state)
@@ -113,7 +113,14 @@ backend = types.ModuleType('usb.backend')
 libusb1 = types.ModuleType('usb.backend.libusb1')
 core.USBError = USBError
 core.find = lambda find_all=False, idVendor=None, backend=None: [] if sim.gone else [Dev()]
-util.dispose_resources = lambda d: trace.append(['dispose'])
+def dispose(d):
+    trace.append(['dispose'])
+    if SCEN['cmd'] == 'flash':
+        sim.mode = SCEN.get('restart', 'app')
+        sim.gone = sim.mode == 'absent'
+
+
+util.dispose_resources = dispose
 libusb1.get_backend = lambda find_library=None: object()
 usb.core, usb.util, usb.backend, backend.libusb1 = core, util, backend, libusb1
 sys.modules.update({'usb': usb, 'usb.core': core, 'usb.util': util,

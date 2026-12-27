@@ -33,13 +33,21 @@ export function validateImage(bytes, board = BOARDS.m32) {
     errors.push(`Too large: ${bytes.length} bytes, the limit is ${board.maxSize} (${hex(board.maxSize, 5)}).`);
   }
   const { sp, reset } = vectors(bytes);
-  if (sp < board.ramStart || sp > board.ramEnd) {
-    errors.push(`Initial stack pointer ${hex(sp)} is outside RAM (${hex(board.ramStart)}-${hex(board.ramEnd)}).`);
+  // Reserve the 16 Cortex-M core vectors and at least one Thumb instruction.
+  if (bytes.length < 66) errors.push('Image too small for core vectors and reset code.');
+  if (sp <= board.ramStart || sp > board.ramEnd || sp % 8 !== 0) {
+    errors.push(`Initial stack pointer ${hex(sp)} must be 8-byte aligned and inside RAM (${hex(board.ramStart)}-${hex(board.ramEnd)}).`);
   }
   if ((reset & 1) === 0) errors.push(`Reset vector ${hex(reset)} is not a Thumb address (must be odd).`);
   if (reset < board.appBase || reset >= board.appEnd) {
     errors.push(`Reset vector ${hex(reset)} is outside the application area (${hex(board.appBase)}-${hex(board.appEnd)}). ` +
       'Was it linked for 0x08003000?');
+  }
+  const entry = (reset & ~1) - board.appBase;
+  if (entry < 64 || entry + 2 > bytes.length) {
+    errors.push('Reset handler must follow the core vectors and fit inside the file.');
+  } else if (bytes[entry] === bytes[entry + 1] && [0, 255].includes(bytes[entry])) {
+    errors.push('Reset handler starts with blank data.');
   }
   return { ok: errors.length === 0, errors, sp, reset };
 }
